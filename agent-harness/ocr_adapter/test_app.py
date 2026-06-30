@@ -37,3 +37,55 @@ def test_parse_ocr_response_preserves_internal_lines():
 def test_parse_ocr_response_empty():
     assert app.parse_ocr_response({}) == ""
     assert app.parse_ocr_response({"ParsedResults": []}) == ""
+
+
+import json
+
+
+def test_call_ocr_space_url_sends_apikey_and_field(monkeypatch):
+    captured = {}
+
+    class FakeResp:
+        def read(self):
+            return json.dumps({"ParsedResults": [{"ParsedText": "TXT"}]}).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        captured["url"] = req.full_url
+        captured["apikey"] = req.headers.get("Apikey")
+        captured["data"] = req.data.decode()
+        return FakeResp()
+
+    monkeypatch.setattr(app.urllib.request, "urlopen", fake_urlopen)
+    text = app.call_ocr_space(("url", "https://img/a.png"), "KEY")
+    assert text == "TXT"
+    assert captured["url"] == app.OCR_SPACE_ENDPOINT
+    assert captured["apikey"] == "KEY"
+    assert "url=https%3A%2F%2Fimg%2Fa.png" in captured["data"]
+
+
+def test_call_ocr_space_raises_on_processing_error(monkeypatch):
+    class FakeResp:
+        def read(self):
+            return json.dumps(
+                {"IsErroredOnProcessing": True, "ErrorMessage": ["boom"]}
+            ).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(app.urllib.request, "urlopen", lambda req, timeout=None: FakeResp())
+    try:
+        app.call_ocr_space(("data", "QUJD"), "KEY")
+    except RuntimeError as e:
+        assert "boom" in str(e)
+    else:
+        raise AssertionError("expected RuntimeError")
