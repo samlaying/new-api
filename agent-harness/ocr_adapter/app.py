@@ -7,6 +7,7 @@ ParsedText as choices[0].message.content.
 
 from __future__ import annotations
 
+import hmac
 import json
 import urllib.parse
 import urllib.request
@@ -151,14 +152,14 @@ class Handler(BaseHTTPRequestHandler):
         adapter_token = os.environ.get("ADAPTER_TOKEN", "")
         if adapter_token:
             auth = self.headers.get("Authorization", "")
-            if auth != f"Bearer {adapter_token}":
+            if not hmac.compare_digest(auth, f"Bearer {adapter_token}"):
                 self._send_error(401, "invalid adapter token")
                 return
-        length = int(self.headers.get("Content-Length", "0"))
         try:
+            length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length) or b"{}")
-        except json.JSONDecodeError:
-            self._send_error(400, "invalid JSON body")
+        except (ValueError, json.JSONDecodeError):
+            self._send_error(400, "invalid request body")
             return
         model = body.get("model", "ocr-space")
         images = list(extract_images(body.get("messages", [])))
@@ -195,7 +196,11 @@ def main():
     port = int(os.environ.get("PORT", "8000"))
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     sys.stderr.write(f"ocr-adapter listening on :{port}\n")
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    server.server_close()
 
 
 if __name__ == "__main__":

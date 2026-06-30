@@ -111,6 +111,7 @@ def test_build_stream_chunks_ends_with_done():
 
 import threading
 import urllib.request
+import http.client
 
 
 def _start_server(monkeypatch):
@@ -187,3 +188,17 @@ def test_adapter_token_enforced_when_set(monkeypatch):
     else:
         raise AssertionError("expected 401")
     server.shutdown()
+
+
+def test_bad_content_length_returns_400(monkeypatch):
+    server = _start_server(monkeypatch)
+    port = server.server_address[1]
+    conn = http.client.HTTPConnection("127.0.0.1", port)
+    try:
+        conn.request("POST", "/v1/chat/completions", body=b"{}", headers={"Content-Length": "not-a-number"})
+        resp = conn.getresponse()
+        resp.read()
+        assert resp.status == 400
+    finally:
+        conn.close()
+        server.shutdown()
