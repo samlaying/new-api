@@ -151,3 +151,39 @@ def test_chat_completion_no_image_returns_placeholder(monkeypatch):
     resp = json.loads(urllib.request.urlopen(req).read())
     assert resp["choices"][0]["message"]["content"] == "(no image in request)"
     server.shutdown()
+
+
+def test_stream_response_end_to_end(monkeypatch):
+    server = _start_server(monkeypatch)
+    port = server.server_address[1]
+    body = json.dumps({"stream": True, "messages": [
+        {"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": "https://x/a.png"}}
+        ]}
+    ]}).encode()
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/v1/chat/completions",
+        data=body, headers={"Content-Type": "application/json"},
+    )
+    raw = urllib.request.urlopen(req).read().decode()
+    assert raw.endswith("data: [DONE]\n\n")
+    assert "delta" in raw
+    server.shutdown()
+
+
+def test_adapter_token_enforced_when_set(monkeypatch):
+    monkeypatch.setenv("ADAPTER_TOKEN", "secret")
+    server = _start_server(monkeypatch)
+    port = server.server_address[1]
+    body = json.dumps({"messages": [{"role": "user", "content": "x"}]}).encode()
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/v1/chat/completions",
+        data=body, headers={"Content-Type": "application/json"},
+    )
+    try:
+        urllib.request.urlopen(req)
+    except urllib.error.HTTPError as e:
+        assert e.code == 401
+    else:
+        raise AssertionError("expected 401")
+    server.shutdown()
