@@ -1,4 +1,5 @@
 import app
+import urllib.parse
 
 
 def test_extract_images_url_and_data():
@@ -12,8 +13,37 @@ def test_extract_images_url_and_data():
     ]
     assert list(app.extract_images(msgs)) == [
         ("url", "https://x/a.png"),
-        ("data", "QUJD"),
+        ("data", "data:image/png;base64,QUJD"),
     ]
+
+
+def test_data_image_flows_as_full_data_uri_to_ocr_space(monkeypatch):
+    """Regression: OCR.space's base64Image field requires the FULL data URI
+    (``data:image/png;base64,...``), not raw base64. extract_images must keep
+    the prefix intact so call_ocr_space sends a valid Data URI upstream."""
+    captured = {}
+
+    class FakeResp:
+        def read(self):
+            return json.dumps({"ParsedResults": [{"ParsedText": "TXT"}]}).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        captured["data"] = req.data.decode()
+        return FakeResp()
+
+    monkeypatch.setattr(app.urllib.request, "urlopen", fake_urlopen)
+    msgs = [{"role": "user", "content": [
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}}]}]
+    img = next(app.extract_images(msgs))
+    app.call_ocr_space(img, "KEY")
+    sent = urllib.parse.unquote_plus(captured["data"])
+    assert "base64Image=data:image/png;base64,QUJD" in sent
 
 
 def test_extract_images_ignores_text_only_and_empty():
@@ -115,7 +145,7 @@ import http.client
 
 
 def _start_server(monkeypatch):
-    monkeypatch.setattr(app, "call_ocr_space", lambda img, key: "OCR=" + img[1][:3])
+    monkeypatch.setattr(app, "call_ocr_space", lambda img, key: "OCR:" + img[0])
     server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -135,7 +165,7 @@ def test_chat_completion_end_to_end(monkeypatch):
         data=body, headers={"Content-Type": "application/json"},
     )
     resp = json.loads(urllib.request.urlopen(req).read())
-    assert resp["choices"][0]["message"]["content"] == "OCR=QUJ"
+    assert resp["choices"][0]["message"]["content"] == "OCR:data"
     server.shutdown()
 
 

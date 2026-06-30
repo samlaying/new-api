@@ -20,8 +20,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 def extract_images(messages):
     """Yield ``(kind, value)`` for every image in an OpenAI messages list.
 
-    ``kind`` is ``"url"`` (value = image URL) or ``"data"`` (value = raw base64
-    body, data-URL prefix stripped). Text-only content and empty URLs are skipped.
+    ``kind`` is ``"url"`` (value = image URL) or ``"data"`` (value = the full
+    ``data:image/...;base64,...`` Data URI — the prefix is kept intact because
+    OCR.space's ``base64Image`` field requires a Data URI, not raw base64).
+    Text-only content and empty URLs are skipped.
     """
     for message in messages or []:
         content = message.get("content")
@@ -34,8 +36,7 @@ def extract_images(messages):
             if not url:
                 continue
             if url.startswith("data:"):
-                _, _, b64 = url.partition(",")
-                yield ("data", b64)
+                yield ("data", url)
             else:
                 yield ("url", url)
 
