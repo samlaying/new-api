@@ -29,3 +29,15 @@ def extract_images(messages):
                 yield ("data", b64)
             else:
                 yield ("url", url)
+
+
+def parse_ocr_response(payload):
+    """Turn an OCR.space JSON body into extracted text (CRLF normalized)."""
+    texts = []
+    for result in payload.get("ParsedResults") or []:
+        if not isinstance(result, dict):
+            continue
+        text = (result.get("ParsedText") or "").replace("\r\n", "\n").strip()
+        if text:
+            texts.append(text)
+    return "\n".join(texts)
