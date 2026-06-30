@@ -11,6 +11,9 @@ import json
 import urllib.parse
 import urllib.request
 import itertools
+import os
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 def extract_images(messages):
@@ -125,3 +128,75 @@ def build_stream_chunks(text, model):
 
 def _sse(obj):
     return "data: " + json.dumps(obj) + "\n\n"
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "ocr-adapter/1.0"
+
+    def _send_json(self, status, obj):
+        body = json.dumps(obj).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_error(self, status, message):
+        self._send_json(status, {"error": {"message": message, "type": "upstream_error"}})
+
+    def do_POST(self):
+        if self.path.split("?")[0] != "/v1/chat/completions":
+            self._send_error(404, f"unknown path: {self.path}")
+            return
+        adapter_token = os.environ.get("ADAPTER_TOKEN", "")
+        if adapter_token:
+            auth = self.headers.get("Authorization", "")
+            if auth != f"Bearer {adapter_token}":
+                self._send_error(401, "invalid adapter token")
+                return
+        length = int(self.headers.get("Content-Length", "0"))
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except json.JSONDecodeError:
+            self._send_error(400, "invalid JSON body")
+            return
+        model = body.get("model", "ocr-space")
+        images = list(extract_images(body.get("messages", [])))
+        if not images:
+            text = "(no image in request)"
+        else:
+            try:
+                parts = [call_ocr_space(img, os.environ.get("OCR_SPACE_API_KEY", "")) for img in images]
+            except Exception as exc:
+                self._send_error(502, f"OCR.space error: {exc}")
+                return
+            text = "\n\n".join(p for p in parts if p) or "(no text recognized)"
+        if body.get("stream"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for line in build_stream_chunks(text, model):
+                self.wfile.write(line.encode("utf-8"))
+            self.wfile.flush()
+        else:
+            self._send_json(200, build_response(text, model))
+
+    def do_GET(self):
+        if self.path.split("?")[0] == "/healthz":
+            self._send_json(200, {"status": "ok"})
+        else:
+            self._send_error(404, f"unknown path: {self.path}")
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+
+def main():
+    port = int(os.environ.get("PORT", "8000"))
+    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    sys.stderr.write(f"ocr-adapter listening on :{port}\n")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

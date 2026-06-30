@@ -107,3 +107,47 @@ def test_build_stream_chunks_ends_with_done():
     assert chunks[-1] == "data: [DONE]\n\n"
     assert all(c.startswith("data: ") for c in chunks)
     assert '"delta"' in "".join(chunks)
+
+
+import threading
+import urllib.request
+
+
+def _start_server(monkeypatch):
+    monkeypatch.setattr(app, "call_ocr_space", lambda img, key: "OCR=" + img[1][:3])
+    server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server
+
+
+def test_chat_completion_end_to_end(monkeypatch):
+    server = _start_server(monkeypatch)
+    port = server.server_address[1]
+    body = json.dumps({"model": "ocr-space", "messages": [
+        {"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJDREQ="}}
+        ]}
+    ]}).encode()
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/v1/chat/completions",
+        data=body, headers={"Content-Type": "application/json"},
+    )
+    resp = json.loads(urllib.request.urlopen(req).read())
+    assert resp["choices"][0]["message"]["content"] == "OCR=QUJ"
+    server.shutdown()
+
+
+def test_chat_completion_no_image_returns_placeholder(monkeypatch):
+    server = _start_server(monkeypatch)
+    port = server.server_address[1]
+    body = json.dumps({"model": "ocr-space", "messages": [
+        {"role": "user", "content": "just text"}
+    ]}).encode()
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/v1/chat/completions",
+        data=body, headers={"Content-Type": "application/json"},
+    )
+    resp = json.loads(urllib.request.urlopen(req).read())
+    assert resp["choices"][0]["message"]["content"] == "(no image in request)"
+    server.shutdown()
