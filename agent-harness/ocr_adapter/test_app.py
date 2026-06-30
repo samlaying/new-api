@@ -121,6 +121,57 @@ def test_call_ocr_space_raises_on_processing_error(monkeypatch):
         raise AssertionError("expected RuntimeError")
 
 
+def test_language_from_model():
+    assert app.language_from_model("ocr-space") is None
+    assert app.language_from_model("ocr-space-chs") == "chs"
+    assert app.language_from_model("ocr-space-eng") == "eng"
+    assert app.language_from_model("ocr-space-jpn") == "jpn"
+
+
+def test_call_ocr_space_omits_language_by_default(monkeypatch):
+    captured = {}
+
+    class FakeResp:
+        def read(self):
+            return json.dumps({"ParsedResults": [{"ParsedText": "X"}]}).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        captured["data"] = req.data.decode()
+        return FakeResp()
+
+    monkeypatch.setattr(app.urllib.request, "urlopen", fake_urlopen)
+    app.call_ocr_space(("url", "https://img/a.png"), "KEY")
+    assert "language=" not in captured["data"]
+
+
+def test_call_ocr_space_sends_language_when_given(monkeypatch):
+    captured = {}
+
+    class FakeResp:
+        def read(self):
+            return json.dumps({"ParsedResults": [{"ParsedText": "X"}]}).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        captured["data"] = req.data.decode()
+        return FakeResp()
+
+    monkeypatch.setattr(app.urllib.request, "urlopen", fake_urlopen)
+    app.call_ocr_space(("url", "https://img/a.png"), "KEY", language="chs")
+    assert "language=chs" in captured["data"]
+
+
 def test_build_response_shape():
     resp = app.build_response("hi", "ocr-space")
     assert resp["object"] == "chat.completion"
@@ -145,7 +196,7 @@ import http.client
 
 
 def _start_server(monkeypatch):
-    monkeypatch.setattr(app, "call_ocr_space", lambda img, key: "OCR:" + img[0])
+    monkeypatch.setattr(app, "call_ocr_space", lambda img, key, language=None: "OCR:" + img[0])
     server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -167,6 +218,31 @@ def test_chat_completion_end_to_end(monkeypatch):
     resp = json.loads(urllib.request.urlopen(req).read())
     assert resp["choices"][0]["message"]["content"] == "OCR:data"
     server.shutdown()
+
+
+def test_handler_passes_model_language_to_ocr(monkeypatch):
+    captured = {}
+
+    def fake_call(img, key, language=None):
+        captured["language"] = language
+        return "ok"
+
+    monkeypatch.setattr(app, "call_ocr_space", fake_call)
+    server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        body = json.dumps({"model": "ocr-space-chs", "messages": [
+            {"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}}]}]}).encode()
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/chat/completions",
+            data=body, headers={"Content-Type": "application/json"},
+        )
+        urllib.request.urlopen(req).read()
+    finally:
+        server.shutdown()
+    assert captured.get("language") == "chs"
 
 
 def test_chat_completion_no_image_returns_placeholder(monkeypatch):

@@ -56,13 +56,27 @@ def parse_ocr_response(payload):
 OCR_SPACE_ENDPOINT = "https://api.ocr.space/parse/image"
 
 
-def call_ocr_space(image, api_key, language="auto"):
+def language_from_model(model):
+    """Derive an OCR.space language code from the model name, or ``None``.
+
+    ``ocr-space`` -> ``None`` (omit ``language``; OCR.space uses its default).
+    ``ocr-space-chs`` -> ``"chs"``. OCR.space rejects ``"auto"`` (E201), so the
+    default model must omit the field rather than send a sentinel.
+    """
+    parts = (model or "").split("-")
+    return parts[2] if len(parts) > 2 else None
+
+
+def call_ocr_space(image, api_key, language=None):
     """Call OCR.space with one ``(kind, value)`` image; return extracted text.
 
-    Raises ``RuntimeError`` if OCR.space reports a processing error.
+    ``language`` is an OCR.space code (``eng``, ``chs``, …) or ``None`` to omit
+    it. Raises ``RuntimeError`` if OCR.space reports a processing error.
     """
     kind, value = image
-    fields = {"language": language, "scale": "True"}
+    fields = {"scale": "True"}
+    if language:
+        fields["language"] = language
     if kind == "url":
         fields["url"] = value
     else:
@@ -163,12 +177,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send_error(400, "invalid request body")
             return
         model = body.get("model", "ocr-space")
+        language = language_from_model(model)
         images = list(extract_images(body.get("messages", [])))
         if not images:
             text = "(no image in request)"
         else:
             try:
-                parts = [call_ocr_space(img, os.environ.get("OCR_SPACE_API_KEY", "")) for img in images]
+                api_key = os.environ.get("OCR_SPACE_API_KEY", "")
+                parts = [call_ocr_space(img, api_key, language=language) for img in images]
             except Exception as exc:
                 self._send_error(502, f"OCR.space error: {exc}")
                 return
