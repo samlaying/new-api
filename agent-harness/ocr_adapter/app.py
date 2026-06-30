@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import urllib.parse
 import urllib.request
+import itertools
 
 
 def extract_images(messages):
@@ -77,3 +78,50 @@ def call_ocr_space(image, api_key, language="auto"):
         messages = payload.get("ErrorMessage") or ["OCR.space processing error"]
         raise RuntimeError("; ".join(messages))
     return parse_ocr_response(payload)
+
+
+_seq = itertools.count(1)
+
+
+def build_response(text, model):
+    """Non-streaming OpenAI chat/completion response."""
+    tokens = len(text)
+    return {
+        "id": f"ocr-{next(_seq)}",
+        "object": "chat.completion",
+        "model": model,
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": text},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": tokens,
+            "total_tokens": tokens,
+        },
+    }
+
+
+def build_stream_chunks(text, model):
+    """Yield SSE ``data: ...`` lines for an OpenAI streaming response."""
+    chunk_id = "ocr-stream"
+    yield _sse({
+        "id": chunk_id,
+        "object": "chat.completion.chunk",
+        "model": model,
+        "choices": [{"index": 0, "delta": {"role": "assistant", "content": text}, "finish_reason": None}],
+    })
+    yield _sse({
+        "id": chunk_id,
+        "object": "chat.completion.chunk",
+        "model": model,
+        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+    })
+    yield "data: [DONE]\n\n"
+
+
+def _sse(obj):
+    return "data: " + json.dumps(obj) + "\n\n"

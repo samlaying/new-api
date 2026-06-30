@@ -89,3 +89,21 @@ def test_call_ocr_space_raises_on_processing_error(monkeypatch):
         assert "boom" in str(e)
     else:
         raise AssertionError("expected RuntimeError")
+
+
+def test_build_response_shape():
+    resp = app.build_response("hi", "ocr-space")
+    assert resp["object"] == "chat.completion"
+    assert resp["model"] == "ocr-space"
+    assert resp["id"].startswith("ocr-")
+    assert resp["choices"][0]["message"]["role"] == "assistant"
+    assert resp["choices"][0]["message"]["content"] == "hi"
+    assert resp["choices"][0]["finish_reason"] == "stop"
+    assert resp["usage"]["total_tokens"] == 2
+
+
+def test_build_stream_chunks_ends_with_done():
+    chunks = list(app.build_stream_chunks("hi", "ocr-space"))
+    assert chunks[-1] == "data: [DONE]\n\n"
+    assert all(c.startswith("data: ") for c in chunks)
+    assert '"delta"' in "".join(chunks)
