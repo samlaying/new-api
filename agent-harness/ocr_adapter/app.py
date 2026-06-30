@@ -63,7 +63,7 @@ def language_from_model(model):
     ``ocr-space-chs`` -> ``"chs"``. OCR.space rejects ``"auto"`` (E201), so the
     default model must omit the field rather than send a sentinel.
     """
-    parts = (model or "").split("-")
+    parts = (model or "").lower().split("-")
     return parts[2] if len(parts) > 2 else None
 
 

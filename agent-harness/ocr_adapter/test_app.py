@@ -126,6 +126,7 @@ def test_language_from_model():
     assert app.language_from_model("ocr-space-chs") == "chs"
     assert app.language_from_model("ocr-space-eng") == "eng"
     assert app.language_from_model("ocr-space-jpn") == "jpn"
+    assert app.language_from_model("OCR-SPACE-CHS") == "chs"
 
 
 def test_call_ocr_space_omits_language_by_default(monkeypatch):
